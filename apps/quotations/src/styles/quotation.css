@@ -488,8 +488,9 @@ tr.q-band td {
 */
 .quo-sign-slot {
   position: relative;
-  min-height: 15mm;
+  min-height: 17.5mm;
   width: var(--sign-rule);
+  margin: 1mm 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -500,10 +501,8 @@ tr.q-band td {
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  /* the full height of the gap, as on the bill: see invoice.css */
-  height: 110%;
-  width: auto;
-  max-width: 100%;
+  height: 14.5mm;
+  width: 14.5mm;
   object-fit: contain;
   z-index: 1;
   pointer-events: none;

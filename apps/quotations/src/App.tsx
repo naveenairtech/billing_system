@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   authEnabled,
   currentAccount,
@@ -34,7 +35,7 @@ import {
   type SheetMetrics,
 } from '@naveen/shared/quote'
 import { documentsToPdfBlob } from '@naveen/shared/billPdf'
-import { downloadBlob } from '@naveen/shared/pdf'
+import { downloadBlob, sharePdf } from '@naveen/shared/pdf'
 import { money, todayDotted } from '@naveen/shared/format'
 import SignIn from '@naveen/shared/SignIn'
 import { Button, Card, CardHead, Field, Input, Modal, SearchSelect, Select, TextArea } from '@naveen/shared/ui'
@@ -369,6 +370,7 @@ function Desk({
     what you want to hand a printer — then drawn one per A4 and thrown away.
   */
   const [printing, setPrinting] = useState<number[] | null>(null)
+  const [printPages, setPrintPages] = useState<number[] | null>(null)
   const printArea = useRef<HTMLDivElement>(null)
 
   const [savedId, setSavedId] = useState<string | null>(initial?.id ?? null)
@@ -435,9 +437,15 @@ function Desk({
    * a quotation reprinted next year has to say what it said when it was
    * sent, whatever the price list does in between.
    */
-  const save = async () => {
-    if (!buyer) return say('Choose the company this quotation is for.')
-    if (!items.length) return say('Add at least one line.')
+  const save = async (): Promise<boolean> => {
+    if (!buyer) {
+      say('Choose the company this quotation is for.')
+      return false
+    }
+    if (!items.length) {
+      say('Add at least one line.')
+      return false
+    }
     setSaving(true)
     try {
       const record: Quotation = {
@@ -454,8 +462,10 @@ function Desk({
       setSavedAt(JSON.stringify({ t: template, m: meta, b: buyer.id, i: items }))
       await onSaved(record)
       say(savedId ? 'Saved over the earlier copy.' : 'Saved.')
+      return true
     } catch (e) {
       say(e instanceof Error ? e.message : 'Could not save it.')
+      return false
     } finally {
       setSaving(false)
     }
@@ -541,33 +551,99 @@ function Desk({
     }
   }
 
-  const savePdf = async () => {
-    if (!buyer) return say('Choose the company this quotation is for.')
-    if (!items.length) return say('Add at least one line.')
+  const quoteFileName = () => {
+    const who = (buyer?.name ?? 'draft').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '')
+    return `Quotation-${meta.slNo || meta.dated}-${who}.pdf`
+  }
 
+  const buildPdf = async (): Promise<{ blob: Blob; pageCount: number } | null> => {
+    if (!buyer) {
+      say('Choose the company this quotation is for.')
+      return null
+    }
+    if (!items.length) {
+      say('Add at least one line.')
+      return null
+    }
     const metrics = measureSheet()
-    if (!metrics || !metrics.rowMm) return say('Could not measure the sheet.')
+    if (!metrics || !metrics.rowMm) {
+      say('Could not measure the sheet.')
+      return null
+    }
     const plan = planPages(items.length, metrics)
 
-    setBusy(true)
     setPrinting(plan)
     try {
       // two frames: one for React to render the pages, one for layout to settle
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
       const pages = [...(printArea.current?.querySelectorAll<HTMLElement>('.quo') ?? [])]
       if (pages.length !== plan.length) throw new Error('the pages did not render')
-
       const blob = await documentsToPdfBlob(pages, sheetWidthMm)
-      const who = buyer.name.replace(/[^\w]+/g, '-').replace(/^-|-$/g, '')
-      downloadBlob(blob, `Quotation-${meta.slNo || meta.dated}-${who}.pdf`)
-      say(plan.length > 1 ? `Saved, ${plan.length} pages.` : 'Saved.')
+      return { blob, pageCount: plan.length }
+    } finally {
+      setPrinting(null)
+    }
+  }
+
+  const savePdf = async () => {
+    setBusy(true)
+    try {
+      if (!(await save())) return
+      const res = await buildPdf()
+      if (!res) return
+      downloadBlob(res.blob, quoteFileName())
+      say(res.pageCount > 1 ? `Saved, ${res.pageCount} pages.` : 'Saved.')
     } catch {
       say('Could not build the PDF.')
     } finally {
-      setPrinting(null)
       setBusy(false)
     }
   }
+
+  const shareOnWhatsapp = async () => {
+    setBusy(true)
+    try {
+      if (!(await save())) return
+      const res = await buildPdf()
+      if (!res) return
+      const fileName = quoteFileName()
+      const totalLine =
+        template === 'spares' ? `Total ${money(calc.total)}` : `Sub-total ${money(calc.subTotal)} + GST`
+      const message = [
+        `Quotation ${meta.slNo || ''}`.trim(),
+        `from ${seller.name}`,
+        totalLine,
+      ].join(' — ')
+      const how = await sharePdf(res.blob, fileName, message, buyer?.phone)
+      if (how === 'downloaded-and-opened') {
+        say(`${fileName} downloaded — attach it in the WhatsApp tab that just opened.`)
+      } else if (how === 'shared') {
+        say('Shared, and saved to Saved quotations.')
+      }
+    } catch {
+      say('Could not build the PDF to share.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const saveAndPrint = async () => {
+    if (!(await save())) return
+    const metrics = measureSheet()
+    if (!metrics || !metrics.rowMm) return say('Could not measure the sheet.')
+    setPrintPages(planPages(items.length, metrics))
+  }
+
+  useEffect(() => {
+    if (!printPages) return
+    const id = requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        window.print()
+        setPrintPages(null)
+      }),
+    )
+    return () => cancelAnimationFrame(id)
+  }, [printPages])
 
   const [q, setQ] = useState('')
   const shown = useMemo(() => {
@@ -603,11 +679,47 @@ function Desk({
               New
             </Button>
           ) : null}
-          <Button variant="outline" size="sm" disabled={busy} onClick={savePdf}>
+          <Button variant="ghost" size="sm" disabled={busy || saving} onClick={savePdf}>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
+              <path
+                d="M12 3v11m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
             {busy ? 'Building…' : 'Save PDF'}
           </Button>
-          <Button size="sm" disabled={saving} onClick={() => void save()}>
+          <Button variant="ghost" size="sm" disabled={busy || saving} onClick={shareOnWhatsapp}>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
+              <path
+                d="M20.5 11.5a8.5 8.5 0 01-12.6 7.4L3.5 20.5l1.7-4.3A8.5 8.5 0 1120.5 11.5z"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M8.8 8.4c.3-.7.6-.7.9-.7.3 0 .5 0 .7.4l.6 1.3c.1.3 0 .5-.1.7l-.4.5c-.1.2-.2.4 0 .7.5.8 1.3 1.5 2.2 1.9.3.1.5.1.7-.1l.5-.5c.2-.2.4-.2.6-.1l1.3.7c.3.2.4.4.4.6 0 .4-.2.9-.9 1.2-.6.3-1.4.3-2.3 0a8 8 0 01-4.4-4.1c-.4-.9-.4-1.8-.1-2.4z"
+                fill="currentColor"
+              />
+            </svg>
+            WhatsApp
+          </Button>
+          <Button variant="outline" size="sm" disabled={busy || saving} onClick={() => void save()}>
             {saving ? 'Saving…' : savedId && !dirty ? 'Saved' : 'Save'}
+          </Button>
+          <Button size="sm" disabled={busy || saving} onClick={() => void saveAndPrint()}>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
+              <path
+                d="M6 9V3h12v6M6 18H4v-6h16v6h-2M8 14h8v7H8v-7z"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            Save &amp; Print
           </Button>
         </div>
       </header>
@@ -1058,6 +1170,33 @@ function Desk({
           }}
         />
       ) : null}
+      {createPortal(
+        <div id="print-root">
+          {printPages
+            ? printPages.map((count, i) => {
+                const from = printPages.slice(0, i).reduce((s, n) => s + n, 0)
+                return (
+                  <div key={i} style={{ width: `${sheetWidthMm}mm` }}>
+                    <QuotationDocument
+                      meta={meta}
+                      seller={seller}
+                      buyer={buyer}
+                      items={items.slice(from, from + count)}
+                      allItems={items}
+                      startNo={from}
+                      foot={i === printPages.length - 1}
+                      pageOf={printPages.length > 1 ? [i + 1, printPages.length] : null}
+                      fillTo={template === 'machine' ? 6 : 8}
+                      signature={showSignature ? seller.signature ?? null : null}
+                      seal={showSeal ? seller.seal ?? null : null}
+                    />
+                  </div>
+                )
+              })
+            : null}
+        </div>,
+        document.body,
+      )}
     </div>
   )
 }
