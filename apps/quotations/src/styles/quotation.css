@@ -544,6 +544,38 @@ tr.q-band td {
   box-shadow: 0 18px 50px rgba(34, 24, 18, 0.18);
 }
 
+.quo-in {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+  background: transparent;
+  border: 0;
+  border-bottom: 0.6pt dashed #d9c3a6;
+  border-radius: 0;
+  padding: 0;
+  margin: 0;
+  width: 100%;
+  outline: none;
+  text-align: inherit;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.quo-in::placeholder {
+  color: #b8aa98;
+}
+
+.quo-in:hover {
+  border-bottom-color: #b4713a;
+  background: #fbf3e9;
+}
+
+.quo-in:focus {
+  border-bottom-color: #b4713a;
+  background: #f7e6d2;
+}
+
 /* ---------------------------------------------------------------- print -- */
 
 @media print {

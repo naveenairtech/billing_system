@@ -1,4 +1,4 @@
-import { Fragment } from 'react'
+import { Fragment, useState } from 'react'
 import type { Company, Seller } from '@naveen/shared/types'
 import type { QuoteItem, QuoteMeta } from '@naveen/shared/quote'
 import { calcQuote, quoteLineValue } from '@naveen/shared/quote'
@@ -21,6 +21,10 @@ interface Props {
    * rather stamp the sheet by hand after printing.
    */
   seal?: string | null
+  /** turns table cells into direct inline inputs on the live preview */
+  editable?: boolean
+  onPatchItem?: (lineId: string, patch: Partial<QuoteItem>) => void
+  onAddInlineItem?: (item: Omit<QuoteItem, 'lineId'>) => void
   /** blank rows, so a short quotation still fills the sheet like the sample */
   fillTo?: number
 
@@ -73,6 +77,9 @@ export default function QuotationDocument({
   className = '',
   signature = null,
   seal = null,
+  editable = false,
+  onPatchItem,
+  onAddInlineItem,
   fillTo = 0,
   allItems,
   startNo = 0,
@@ -179,14 +186,13 @@ export default function QuotationDocument({
               </thead>
               <tbody>
                 {items.map((item, i) => (
-                  <tr className="q-item" key={item.lineId}>
-                    <td className="c-sl">{startNo + i + 1}</td>
-                    <td className="c-desc">{item.description}</td>
-                    <td className="c-hsn">{item.hsn}</td>
-                    <td className="c-unit">{item.unit}</td>
-                    <td className="c-rate">{rateText(item.rate)}</td>
-                    <td className="c-value">{grouped(quoteLineValue(item))}</td>
-                  </tr>
+                  <ItemRow
+                    key={item.lineId}
+                    no={startNo + i + 1}
+                    item={item}
+                    editable={editable}
+                    onPatch={onPatchItem}
+                  />
                 ))}
                 {foot ? (
                   <tr className="q-extra">
@@ -198,16 +204,22 @@ export default function QuotationDocument({
                     <td className="c-value" />
                   </tr>
                 ) : null}
-                {Array.from({ length: blanks }, (_, i) => (
-                  <tr className="q-fill" key={`b${i}`}>
-                    <td className="c-sl">&nbsp;</td>
-                    <td className="c-desc" />
-                    <td className="c-hsn" />
-                    <td className="c-unit" />
-                    <td className="c-rate" />
-                    <td className="c-value" />
-                  </tr>
-                ))}
+                {editable && foot && onAddInlineItem ? (
+                  <InlineNewRow onAdd={onAddInlineItem} />
+                ) : null}
+                {Array.from(
+                  { length: editable && foot && onAddInlineItem ? Math.max(0, blanks - 1) : blanks },
+                  (_, i) => (
+                    <tr className="q-fill" key={`b${i}`}>
+                      <td className="c-sl">&nbsp;</td>
+                      <td className="c-desc" />
+                      <td className="c-hsn" />
+                      <td className="c-unit" />
+                      <td className="c-rate" />
+                      <td className="c-value" />
+                    </tr>
+                  ),
+                )}
                 {foot ? (
                   <tr className="q-band">
                     <td className="c-sl">&nbsp;</td>
@@ -234,25 +246,30 @@ export default function QuotationDocument({
               </thead>
               <tbody>
                 {items.map((item, i) => (
-                  <tr className="q-item" key={item.lineId}>
-                    <td className="c-sl">{startNo + i + 1}</td>
-                    <td className="c-desc">{item.description}</td>
-                    <td className="c-hsn">{item.hsn}</td>
-                    <td className="c-unit">{item.unit}</td>
-                    <td className="c-rate">{rateText(item.rate)}</td>
-                    <td className="c-value">{grouped(quoteLineValue(item))}</td>
-                  </tr>
+                  <ItemRow
+                    key={item.lineId}
+                    no={startNo + i + 1}
+                    item={item}
+                    editable={editable}
+                    onPatch={onPatchItem}
+                  />
                 ))}
-                {Array.from({ length: blanks }, (_, i) => (
-                  <tr className="q-fill" key={`b${i}`}>
-                    <td className="c-sl">&nbsp;</td>
-                    <td className="c-desc" />
-                    <td className="c-hsn" />
-                    <td className="c-unit" />
-                    <td className="c-rate" />
-                    <td className="c-value" />
-                  </tr>
-                ))}
+                {editable && foot && onAddInlineItem ? (
+                  <InlineNewRow onAdd={onAddInlineItem} />
+                ) : null}
+                {Array.from(
+                  { length: editable && foot && onAddInlineItem ? Math.max(0, blanks - 1) : blanks },
+                  (_, i) => (
+                    <tr className="q-fill" key={`b${i}`}>
+                      <td className="c-sl">&nbsp;</td>
+                      <td className="c-desc" />
+                      <td className="c-hsn" />
+                      <td className="c-unit" />
+                      <td className="c-rate" />
+                      <td className="c-value" />
+                    </tr>
+                  ),
+                )}
                 {foot ? (
                   <>
                     <tr className="q-sub">
@@ -325,7 +342,7 @@ export default function QuotationDocument({
             <div>Truly yours,</div>
             <div style={{ marginTop: '2mm' }}>For {seller.name.replace(/^NAVEEN/, 'Naveen')},</div>
 
-            <div className="quo-sign">
+              <div className="quo-sign">
               <div className="quo-sign-slot">
                 {seal ? <img className="seal-img" src={seal} alt="" /> : null}
                 {signature ? <img className="signature-img" src={signature} alt="" /> : null}
@@ -339,5 +356,170 @@ export default function QuotationDocument({
         </div>
       </div>
     </div>
+  )
+}
+
+function ItemRow({
+  no,
+  item,
+  editable,
+  onPatch,
+}: {
+  no: number
+  item: QuoteItem
+  editable: boolean
+  onPatch?: (lineId: string, patch: Partial<QuoteItem>) => void
+}) {
+  const [editingRate, setEditingRate] = useState<string | null>(null)
+
+  if (!editable) {
+    return (
+      <tr className="q-item">
+        <td className="c-sl">{no}</td>
+        <td className="c-desc">{item.description}</td>
+        <td className="c-hsn">{item.hsn}</td>
+        <td className="c-unit">{item.unit}</td>
+        <td className="c-rate">{rateText(item.rate)}</td>
+        <td className="c-value">{grouped(quoteLineValue(item))}</td>
+      </tr>
+    )
+  }
+
+  return (
+    <tr className="q-item">
+      <td className="c-sl">{no}</td>
+      <td className="c-desc">
+        <input
+          type="text"
+          value={item.description}
+          placeholder="Description…"
+          onChange={(e) => onPatch?.(item.lineId, { description: e.target.value })}
+          className="quo-in"
+        />
+      </td>
+      <td className="c-hsn">
+        <input
+          type="text"
+          value={item.hsn}
+          placeholder="HSN"
+          onChange={(e) => onPatch?.(item.lineId, { hsn: e.target.value })}
+          className="quo-in"
+        />
+      </td>
+      <td className="c-unit">
+        <input
+          type="text"
+          value={item.unit}
+          placeholder="Unit"
+          onChange={(e) => onPatch?.(item.lineId, { unit: e.target.value })}
+          className="quo-in"
+        />
+      </td>
+      <td className="c-rate">
+        <input
+          type="text"
+          inputMode="decimal"
+          value={editingRate !== null ? editingRate : item.rate ? rateText(item.rate) : ''}
+          placeholder="0"
+          onFocus={() => setEditingRate(item.rate ? String(item.rate) : '')}
+          onChange={(e) => setEditingRate(e.target.value)}
+          onBlur={() => {
+            if (editingRate !== null) {
+              const n = Number(editingRate.replace(/,/g, ''))
+              if (!Number.isNaN(n)) onPatch?.(item.lineId, { rate: n })
+              setEditingRate(null)
+            }
+          }}
+          className="quo-in"
+        />
+      </td>
+      <td className="c-value">{grouped(quoteLineValue(item))}</td>
+    </tr>
+  )
+}
+
+function InlineNewRow({
+  onAdd,
+}: {
+  onAdd: (item: Omit<QuoteItem, 'lineId'>) => void
+}) {
+  const [desc, setDesc] = useState('')
+  const [hsn, setHsn] = useState('')
+  const [unit, setUnit] = useState('')
+  const [rate, setRate] = useState('')
+
+  const commit = () => {
+    const clean = desc.trim()
+    if (!clean && !hsn.trim() && !unit.trim() && !rate.trim()) return
+    onAdd({
+      productId: null,
+      description: clean,
+      hsn: hsn.trim(),
+      qty: 1,
+      unit: unit.trim(),
+      rate: Number(rate.replace(/,/g, '')) || 0,
+      kind: 'goods',
+    })
+    setDesc('')
+    setHsn('')
+    setUnit('')
+    setRate('')
+  }
+
+  const onKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      commit()
+    }
+  }
+
+  return (
+    <tr className="q-fill">
+      <td className="c-sl">+</td>
+      <td className="c-desc">
+        <input
+          type="text"
+          value={desc}
+          placeholder="Type item here to add…"
+          onChange={(e) => setDesc(e.target.value)}
+          onBlur={commit}
+          onKeyDown={onKey}
+          className="quo-in"
+        />
+      </td>
+      <td className="c-hsn">
+        <input
+          type="text"
+          value={hsn}
+          placeholder="HSN"
+          onChange={(e) => setHsn(e.target.value)}
+          onKeyDown={onKey}
+          className="quo-in"
+        />
+      </td>
+      <td className="c-unit">
+        <input
+          type="text"
+          value={unit}
+          placeholder="Unit"
+          onChange={(e) => setUnit(e.target.value)}
+          onKeyDown={onKey}
+          className="quo-in"
+        />
+      </td>
+      <td className="c-rate">
+        <input
+          type="text"
+          inputMode="decimal"
+          value={rate}
+          placeholder="Rate"
+          onChange={(e) => setRate(e.target.value)}
+          onBlur={commit}
+          onKeyDown={onKey}
+          className="quo-in"
+        />
+      </td>
+      <td className="c-value" />
+    </tr>
   )
 }

@@ -1104,6 +1104,11 @@ function Desk({
                 fillTo={template === 'machine' ? 6 : 8}
                 signature={showSignature ? seller.signature ?? null : null}
                 seal={showSeal ? seller.seal ?? null : null}
+                editable
+                onPatchItem={patch}
+                onAddInlineItem={(item) =>
+                  setItems((list) => [...list, { ...item, lineId: newId('q') }])
+                }
                 className="quo-screen"
               />
             </div>
