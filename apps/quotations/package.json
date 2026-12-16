@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@naveen/shared": "*"
+    "@naveen/shared": "*",
+    "pdfjs-dist": "^6.5.438"
   }
 }

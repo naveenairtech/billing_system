@@ -43,6 +43,8 @@ import { UNITS } from '@naveen/shared/units'
 import QuotationDocument from './components/QuotationDocument'
 import MaintenancePage from './MaintenancePage'
 import SavedPage from './SavedPage'
+import UseAgainPage from './UseAgainPage'
+import PdfImportCard from './PdfImportCard'
 import { amcFromQuote, type Amc } from '@naveen/shared/amc'
 import BackupCard from '@naveen/shared/BackupCard'
 import './styles/quotation.css'
@@ -85,7 +87,8 @@ export default function App() {
   return <Shell />
 }
 
-type View = 'quotations' | 'saved' | 'maintenance' | 'settings'
+type View = 'quotations' | 'saved' | 'use-again' | 'maintenance' | 'settings'
+type DraftMode = 'new' | 'edit' | 'repeat'
 
 /**
  * Three screens behind three tabs, sharing one load of the companies and the
@@ -109,6 +112,8 @@ function Shell() {
     half-edited one into shape.
   */
   const [editing, setEditing] = useState<Quotation | null>(null)
+  const [draftMode, setDraftMode] = useState<DraftMode>('new')
+  const [deskKey, setDeskKey] = useState(0)
   /** a maintenance contract begun from a quotation, waiting to be checked */
   const [amcDraft, setAmcDraft] = useState<Amc | null>(null)
 
@@ -122,17 +127,44 @@ function Shell() {
 
   const open = (q: Quotation) => {
     setEditing(q)
+    setDraftMode('edit')
+    setDeskKey((k) => k + 1)
+    setView('quotations')
+  }
+
+  const useAgain = (q: Quotation) => {
+    const copy: Quotation = {
+      ...q,
+      id: newId('q'),
+      createdAt: new Date().toISOString(),
+      meta: {
+        ...q.meta,
+        dated: todayDotted(),
+        slNo: q.meta.template === 'spares' ? nextQuoteNo(quotations) : q.meta.slNo,
+        terms: q.meta.terms.map((t) => ({ ...t, id: newId('t') })),
+      },
+      items: q.items.map((i) => ({ ...i, lineId: newId('q') })),
+    }
+    setEditing(copy)
+    setDraftMode('repeat')
+    setDeskKey((k) => k + 1)
     setView('quotations')
   }
 
   const startNew = () => {
     setEditing(null)
+    setDraftMode('new')
+    setDeskKey((k) => k + 1)
     setView('quotations')
   }
 
   const remove = async (q: Quotation) => {
     await deleteQuotation(q.id)
-    if (editing?.id === q.id) setEditing(null)
+    if (editing?.id === q.id && draftMode === 'edit') {
+      setEditing(null)
+      setDraftMode('new')
+      setDeskKey((k) => k + 1)
+    }
     setQuotations(await listQuotations())
   }
 
@@ -149,8 +181,9 @@ function Shell() {
   }
 
   const navItems: { id: View; label: string }[] = [
-    { id: 'quotations', label: editing ? 'Editing' : 'New' },
+    { id: 'quotations', label: draftMode === 'edit' ? 'Editing' : 'New' },
     { id: 'saved', label: `Saved${quotations.length ? ` (${quotations.length})` : ''}` },
+    { id: 'use-again', label: 'Use Again' },
     { id: 'maintenance', label: 'Maintenance' },
     { id: 'settings', label: 'Settings' },
   ]
@@ -243,15 +276,15 @@ function Shell() {
 
       {view === 'quotations' ? (
         <Desk
-          key={editing?.id ?? 'new'}
+          key={deskKey}
+          mode={draftMode}
           seller={seller}
           companies={companies}
           products={products}
           quotations={quotations}
           ready={ready}
           initial={editing}
-          onSaved={async (q) => {
-            setEditing(q)
+          onSaved={async () => {
             setQuotations(await listQuotations())
           }}
           onCompaniesChanged={async () => setCompanies(await listCompanies())}
@@ -269,6 +302,8 @@ function Shell() {
             setView('maintenance')
           }}
         />
+      ) : view === 'use-again' ? (
+        <UseAgainPage quotations={quotations} onUseAgain={useAgain} onNew={startNew} />
       ) : view === 'maintenance' ? (
         <MaintenancePage
           companies={companies}
@@ -277,7 +312,11 @@ function Shell() {
           onDraftUsed={() => setAmcDraft(null)}
         />
       ) : (
-        <SettingsView onChanged={() => void load()} />
+        <SettingsView
+          quotations={quotations}
+          companies={companies}
+          onChanged={() => void load()}
+        />
       )}
     </>
   )
@@ -291,7 +330,15 @@ function Shell() {
  * offered here, because bills are the counter's business and a download of
  * them on this site would only raise the question of why.
  */
-function SettingsView({ onChanged }: { onChanged: () => void }) {
+function SettingsView({
+  quotations,
+  companies,
+  onChanged,
+}: {
+  quotations: Quotation[]
+  companies: Company[]
+  onChanged: () => void | Promise<void>
+}) {
   return (
     <div className="anim-rise mx-auto max-w-3xl px-4 py-8 sm:px-6">
       <header className="mb-6">
@@ -303,7 +350,8 @@ function SettingsView({ onChanged }: { onChanged: () => void }) {
           either one shows in both.
         </p>
       </header>
-      <BackupCard onChanged={onChanged} bills={false} />
+      <BackupCard onChanged={() => void onChanged()} bills={false} />
+      <PdfImportCard existing={quotations} companies={companies} onRestored={onChanged} />
     </div>
   )
 }
@@ -330,6 +378,7 @@ function Tab({
 }
 
 function Desk({
+  mode,
   seller,
   companies,
   products,
@@ -341,29 +390,30 @@ function Desk({
   onProductsChanged,
   onNew,
 }: {
+  mode: DraftMode
   seller: Seller
   companies: Company[]
   products: Product[]
   quotations: Quotation[]
   /** false until the saved list has been read, so an empty one means empty */
   ready: boolean
-  /** the saved quotation being edited, or null for a blank one */
+  /** the saved quotation being edited/repeated, or null for a blank one */
   initial: Quotation | null
   onSaved: (q: Quotation) => void | Promise<void>
   onCompaniesChanged: () => void | Promise<void>
   onProductsChanged: () => void | Promise<void>
   onNew: () => void
 }) {
+  const [quoteId] = useState<string>(() => initial?.id ?? newId('q'))
+  const createdAtRef = useRef<string>(
+    mode === 'edit' && initial ? initial.createdAt : new Date().toISOString(),
+  )
   const [template, setTemplate] = useState<QuoteTemplate>(initial?.meta.template ?? 'spares')
   const [meta, setMeta] = useState<QuoteMeta>(
     () => initial?.meta ?? emptyQuoteMeta('spares', todayDotted()),
   )
   const [buyerId, setBuyerId] = useState(initial?.buyer.id ?? '')
   const [items, setItems] = useState<QuoteItem[]>(initial?.items ?? [])
-  /*
-    The row this desk writes to. Set once it has been saved, so pressing Save
-    twice corrects one quotation instead of leaving two behind.
-  */
   /*
     The pages to print, while a PDF is being built. Rendered off-screen at
     full size — the preview on the page is scaled, and a scaled node is not
@@ -373,7 +423,8 @@ function Desk({
   const [printPages, setPrintPages] = useState<number[] | null>(null)
   const printArea = useRef<HTMLDivElement>(null)
 
-  const [savedId, setSavedId] = useState<string | null>(initial?.id ?? null)
+  const [savedId, setSavedId] = useState<string | null>(mode === 'edit' ? (initial?.id ?? null) : null)
+  const [confirmRefresh, setConfirmRefresh] = useState(false)
   /*
     What was last written, to compare against. Asking "is this different
     from the stored copy" is steadier than counting changes: an effect that
@@ -382,7 +433,9 @@ function Desk({
     quotation was opened.
   */
   const [savedAt, setSavedAt] = useState<string>(() =>
-    initial ? JSON.stringify({ t: initial.meta.template, m: initial.meta, b: initial.buyer.id, i: initial.items }) : '',
+    mode === 'edit' && initial
+      ? JSON.stringify({ t: initial.meta.template, m: initial.meta, b: initial.buyer.id, i: initial.items })
+      : '',
   )
 
   /*
@@ -437,39 +490,48 @@ function Desk({
    * a quotation reprinted next year has to say what it said when it was
    * sent, whatever the price list does in between.
    */
-  const save = async (): Promise<boolean> => {
+  const save = async (opts?: { silent?: boolean }): Promise<boolean> => {
     if (!buyer) {
-      say('Choose the company this quotation is for.')
+      if (!opts?.silent) say('Choose the company this quotation is for.')
       return false
     }
     if (!items.length) {
-      say('Add at least one line.')
+      if (!opts?.silent) say('Add at least one line.')
       return false
     }
     setSaving(true)
     try {
       const record: Quotation = {
-        id: savedId ?? newId('q'),
+        id: quoteId,
         meta,
         buyer,
         items,
         // the machine sheet prints no total, so the bare sum is what it has
         total: template === 'machine' ? calc.subTotal : calc.total,
-        createdAt: initial?.createdAt ?? new Date().toISOString(),
+        createdAt: createdAtRef.current,
       }
       await saveQuotation(record)
       setSavedId(record.id)
       setSavedAt(JSON.stringify({ t: template, m: meta, b: buyer.id, i: items }))
       await onSaved(record)
-      say(savedId ? 'Saved over the earlier copy.' : 'Saved.')
+      if (!opts?.silent) say(savedId ? 'Saved over the earlier copy.' : 'Saved.')
       return true
     } catch (e) {
-      say(e instanceof Error ? e.message : 'Could not save it.')
+      if (!opts?.silent) say(e instanceof Error ? e.message : 'Could not save it.')
       return false
     } finally {
       setSaving(false)
     }
   }
+
+  // Automatic background save once a company and at least one item are present
+  useEffect(() => {
+    if (!buyer || !items.length || !dirty || saving || busy) return
+    const timer = window.setTimeout(() => {
+      void save({ silent: true })
+    }, 1500)
+    return () => window.clearTimeout(timer)
+  }, [shape, buyer, items.length, dirty, saving, busy])
 
   const addProduct = (p: Product) =>
     setItems((list) => [
@@ -674,11 +736,30 @@ function Desk({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {savedId ? (
-            <Button variant="ghost" size="sm" onClick={onNew}>
-              New
-            </Button>
-          ) : null}
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={busy || saving}
+            title="Start a fresh quotation"
+            onClick={() => {
+              if (dirty && (buyerId || items.length > 0)) {
+                setConfirmRefresh(true)
+              } else {
+                onNew()
+              }
+            }}
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
+              <path
+                d="M4 12a8 8 0 0113.7-5.6L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 01-13.7 5.6L4 15.5M4 20v-4.5h4.5"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            Refresh
+          </Button>
           <Button variant="ghost" size="sm" disabled={busy || saving} onClick={savePdf}>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
               <path
@@ -1150,6 +1231,42 @@ function Desk({
             )
           })}
         </div>
+      ) : null}
+
+      {confirmRefresh ? (
+        <Modal
+          open
+          onClose={() => setConfirmRefresh(false)}
+          title="Start a fresh quotation?"
+          subtitle="This quotation has unsaved changes. Save them before clearing, or discard and start fresh."
+          width="max-w-md"
+        >
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
+            <Button variant="ghost" onClick={() => setConfirmRefresh(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setConfirmRefresh(false)
+                onNew()
+              }}
+            >
+              Discard &amp; refresh
+            </Button>
+            <Button
+              onClick={async () => {
+                const ok = await save()
+                if (ok) {
+                  setConfirmRefresh(false)
+                  onNew()
+                }
+              }}
+            >
+              Save &amp; refresh
+            </Button>
+          </div>
+        </Modal>
       ) : null}
 
       {addingProduct ? (

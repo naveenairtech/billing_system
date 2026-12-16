@@ -63,15 +63,25 @@ export default function SavedPage({
         </Button>
       </header>
 
-      {quotations.length > 3 ? (
-        <div className="mb-4">
-          <Input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Search by company, number or part…"
-          />
-        </div>
-      ) : null}
+      <div className="relative mb-4">
+        <svg
+          width="15"
+          height="15"
+          viewBox="0 0 24 24"
+          fill="none"
+          className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted"
+          aria-hidden="true"
+        >
+          <circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="2" />
+          <path d="M20 20l-3.5-3.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+        <Input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Search by company, number, date, ref or part…"
+          className="pl-10"
+        />
+      </div>
 
       {!quotations.length ? (
         <Card>
