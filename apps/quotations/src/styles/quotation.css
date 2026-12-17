@@ -59,18 +59,29 @@
 .quo-spares {
   width: 164.7mm;
 
-  --t-name: 14.52pt; /* NAVEEN AIRTECH */
-  --t-addr: 8.28pt; /* the four address lines */
-  --t-gstin: 7.32pt; /* the GSTIN line, smaller on this sheet */
-  --t-title: 10.44pt; /* QUOTATION */
-  --t-meta: 7.32pt; /* the consignee and SI No block */
-  --t-intro: 6.24pt; /* Dear Sir, and the covering sentence */
-  --t-head: 6.24pt; /* the column headings */
-  --t-body: 8.28pt; /* the lines */
-  --t-sums: 7.32pt; /* sub-total and GST, which are smaller than the lines */
+  --t-name: 14.52pt;
+  /* NAVEEN AIRTECH */
+  --t-addr: 8.28pt;
+  /* the four address lines */
+  --t-gstin: 7.32pt;
+  /* the GSTIN line, smaller on this sheet */
+  --t-title: 10.44pt;
+  /* QUOTATION */
+  --t-meta: 7.32pt;
+  /* the consignee and SI No block */
+  --t-intro: 6.24pt;
+  /* Dear Sir, and the covering sentence */
+  --t-head: 6.24pt;
+  /* the column headings */
+  --t-body: 8.28pt;
+  /* the lines */
+  --t-sums: 7.32pt;
+  /* sub-total and GST, which are smaller than the lines */
   --t-terms: 7.32pt;
-  --t-close: 7.32pt; /* Thanking you, Truly yours, For Naveen Airtech */
-  --t-sign: 7.32pt; /* the name under the rule */
+  --t-close: 7.32pt;
+  /* Thanking you, Truly yours, For Naveen Airtech */
+  --t-sign: 7.32pt;
+  /* the name under the rule */
   --sign-rule: 33.9mm;
   --box-height: 217.3mm;
   --pad-bottom: 6mm;
@@ -81,9 +92,11 @@
 
   --t-name: 15.12pt;
   --t-addr: 8.64pt;
-  --t-gstin: 9.72pt; /* email and GSTIN, larger on this sheet */
+  --t-gstin: 9.72pt;
+  /* email and GSTIN, larger on this sheet */
   --t-title: 9.72pt;
-  --t-meta: 9.72pt; /* Date : and To */
+  --t-meta: 9.72pt;
+  /* Date : and To */
   --t-intro: 7.56pt;
   --t-head: 6.48pt;
   --t-body: 8.64pt;
@@ -160,9 +173,9 @@
 }
 
 /* the last line is the GSTIN, and on the machine sheet the email above it */
-.quo-spares .quo-seller > div:last-child,
-.quo-machine .quo-seller > div:nth-last-child(2),
-.quo-machine .quo-seller > div:last-child {
+.quo-spares .quo-seller>div:last-child,
+.quo-machine .quo-seller>div:nth-last-child(2),
+.quo-machine .quo-seller>div:last-child {
   font-size: var(--t-gstin);
 }
 
@@ -323,22 +336,27 @@ table.quo-items tfoot td {
   width: 7%;
   text-align: center;
 }
+
 .quo-spares .c-desc {
   width: 55.67%;
   overflow-wrap: anywhere;
 }
+
 .quo-spares .c-hsn {
   width: 8.71%;
   text-align: center;
 }
+
 .quo-spares .c-unit {
   width: 10.44%;
   text-align: center;
 }
+
 .quo-spares .c-rate {
   width: 7.26%;
   text-align: center;
 }
+
 .quo-spares .c-value {
   width: 10.91%;
   text-align: right;
@@ -350,25 +368,43 @@ table.quo-items tfoot td {
   width: 6.62%;
   text-align: center;
 }
+
 .quo-machine .c-desc {
   width: 59.48%;
   overflow-wrap: anywhere;
 }
+
 .quo-machine .c-hsn {
   width: 7.32%;
   text-align: center;
 }
+
 .quo-machine .c-unit {
   width: 8.1%;
   text-align: center;
 }
+
 .quo-machine .c-rate {
   width: 8.08%;
   text-align: center;
 }
+
 .quo-machine .c-value {
   width: 10.4%;
   text-align: right;
+}
+
+.c-disc {
+  width: 6.5%;
+  text-align: center;
+}
+
+.quo-spares.quo-disc .c-desc {
+  width: 49.17%;
+}
+
+.quo-machine.quo-disc .c-desc {
+  width: 52.98%;
 }
 
 /*
@@ -592,7 +628,7 @@ tr.q-band td {
     height: 100%;
   }
 
-  body > *:not(#print-root) {
+  body>*:not(#print-root) {
     display: none !important;
   }
 

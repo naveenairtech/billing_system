@@ -1,7 +1,11 @@
 import { Fragment, useState } from 'react'
 import type { Company, Seller } from '@naveen/shared/types'
 import type { QuoteItem, QuoteMeta } from '@naveen/shared/quote'
-import { calcQuote, quoteLineValue } from '@naveen/shared/quote'
+import {
+  calcQuote,
+  effectiveItemDiscount,
+  quoteLineValue,
+} from '@naveen/shared/quote'
 import { grouped, rateText } from '@naveen/shared/format'
 
 interface Props {
@@ -87,8 +91,10 @@ export default function QuotationDocument({
   pageOf = null,
 }: Props) {
   const machine = meta.template === 'machine'
+  const discEnabled = Boolean(meta.discountEnabled)
+  const discOpts = { enabled: discEnabled, percent: meta.discountPercent ?? 0 }
   // the totals are of the whole quotation, not of the lines on this page
-  const calc = calcQuote(allItems ?? items, meta.gstRate)
+  const calc = calcQuote(allItems ?? items, meta.gstRate, discOpts)
   /*
     Blank rows pad a short quotation out so it looks like the firm's sample.
     A quotation long enough to need a second page does not need padding on
@@ -98,7 +104,9 @@ export default function QuotationDocument({
   const blanks = foot && !pageOf ? Math.max(0, fillTo - items.length) : 0
 
   return (
-    <div className={`quo ${machine ? 'quo-machine' : 'quo-spares'} ${className}`}>
+    <div
+      className={`quo ${machine ? 'quo-machine' : 'quo-spares'} ${discEnabled ? 'quo-disc' : ''} ${className}`}
+    >
       <div className="quo-box">
         <div className="quo-inner">
           <div className="quo-seller">
@@ -181,6 +189,7 @@ export default function QuotationDocument({
                   <th className="c-hsn">HSN/SAC</th>
                   <th className="c-unit">QTY</th>
                   <th className="c-rate">EACH</th>
+                  {discEnabled ? <th className="c-disc">Disc %</th> : null}
                   <th className="c-value">AMOUNT (R.S)</th>
                 </tr>
               </thead>
@@ -190,6 +199,8 @@ export default function QuotationDocument({
                     key={item.lineId}
                     no={startNo + i + 1}
                     item={item}
+                    discEnabled={discEnabled}
+                    discOpts={discOpts}
                     editable={editable}
                     onPatch={onPatchItem}
                   />
@@ -201,11 +212,12 @@ export default function QuotationDocument({
                     <td className="c-hsn" />
                     <td className="c-unit" />
                     <td className="c-rate" />
+                    {discEnabled ? <td className="c-disc" /> : null}
                     <td className="c-value" />
                   </tr>
                 ) : null}
                 {editable && foot && onAddInlineItem ? (
-                  <InlineNewRow onAdd={onAddInlineItem} />
+                  <InlineNewRow discEnabled={discEnabled} onAdd={onAddInlineItem} />
                 ) : null}
                 {Array.from(
                   { length: editable && foot && onAddInlineItem ? Math.max(0, blanks - 1) : blanks },
@@ -216,6 +228,7 @@ export default function QuotationDocument({
                       <td className="c-hsn" />
                       <td className="c-unit" />
                       <td className="c-rate" />
+                      {discEnabled ? <td className="c-disc" /> : null}
                       <td className="c-value" />
                     </tr>
                   ),
@@ -227,6 +240,7 @@ export default function QuotationDocument({
                     <td className="c-hsn" />
                     <td className="c-unit" />
                     <td className="c-rate" />
+                    {discEnabled ? <td className="c-disc" /> : null}
                     <td className="c-value" />
                   </tr>
                 ) : null}
@@ -241,6 +255,7 @@ export default function QuotationDocument({
                   <th className="c-hsn">HSN/SAC</th>
                   <th className="c-unit">Unit</th>
                   <th className="c-rate">Unit Price</th>
+                  {discEnabled ? <th className="c-disc">Disc %</th> : null}
                   <th className="c-value">Value</th>
                 </tr>
               </thead>
@@ -250,12 +265,14 @@ export default function QuotationDocument({
                     key={item.lineId}
                     no={startNo + i + 1}
                     item={item}
+                    discEnabled={discEnabled}
+                    discOpts={discOpts}
                     editable={editable}
                     onPatch={onPatchItem}
                   />
                 ))}
                 {editable && foot && onAddInlineItem ? (
-                  <InlineNewRow onAdd={onAddInlineItem} />
+                  <InlineNewRow discEnabled={discEnabled} onAdd={onAddInlineItem} />
                 ) : null}
                 {Array.from(
                   { length: editable && foot && onAddInlineItem ? Math.max(0, blanks - 1) : blanks },
@@ -266,6 +283,7 @@ export default function QuotationDocument({
                       <td className="c-hsn" />
                       <td className="c-unit" />
                       <td className="c-rate" />
+                      {discEnabled ? <td className="c-disc" /> : null}
                       <td className="c-value" />
                     </tr>
                   ),
@@ -278,6 +296,7 @@ export default function QuotationDocument({
                       <td className="c-hsn" />
                       <td className="c-unit" />
                       <td className="c-rate" />
+                      {discEnabled ? <td className="c-disc" /> : null}
                       <td className="c-value">{grouped(calc.subTotal)}</td>
                     </tr>
                     <tr className="q-gst">
@@ -286,6 +305,7 @@ export default function QuotationDocument({
                       <td className="c-hsn" />
                       <td className="c-unit" />
                       <td className="c-rate" />
+                      {discEnabled ? <td className="c-disc" /> : null}
                       <td className="c-value">{grouped(calc.gst)}</td>
                     </tr>
                     <tr className="q-total">
@@ -294,6 +314,7 @@ export default function QuotationDocument({
                       <td className="c-hsn" />
                       <td className="c-unit" />
                       <td className="c-rate">Total</td>
+                      {discEnabled ? <td className="c-disc" /> : null}
                       <td className="c-value">{grouped(calc.total)}</td>
                     </tr>
                   </>
@@ -362,15 +383,21 @@ export default function QuotationDocument({
 function ItemRow({
   no,
   item,
+  discEnabled,
+  discOpts,
   editable,
   onPatch,
 }: {
   no: number
   item: QuoteItem
+  discEnabled: boolean
+  discOpts: { enabled: boolean; percent: number }
   editable: boolean
   onPatch?: (lineId: string, patch: Partial<QuoteItem>) => void
 }) {
   const [editingRate, setEditingRate] = useState<string | null>(null)
+  const pct = effectiveItemDiscount(item, discOpts)
+  const val = quoteLineValue(item, discOpts)
 
   if (!editable) {
     return (
@@ -380,7 +407,8 @@ function ItemRow({
         <td className="c-hsn">{item.hsn}</td>
         <td className="c-unit">{item.unit}</td>
         <td className="c-rate">{rateText(item.rate)}</td>
-        <td className="c-value">{grouped(quoteLineValue(item))}</td>
+        {discEnabled ? <td className="c-disc">{pct ? `${pct}%` : '—'}</td> : null}
+        <td className="c-value">{grouped(val)}</td>
       </tr>
     )
   }
@@ -433,14 +461,31 @@ function ItemRow({
           className="quo-in"
         />
       </td>
-      <td className="c-value">{grouped(quoteLineValue(item))}</td>
+      {discEnabled ? (
+        <td className="c-disc">
+          <input
+            type="text"
+            inputMode="decimal"
+            value={pct ? String(pct) : ''}
+            placeholder="0"
+            onChange={(e) => {
+              const v = Math.max(0, Math.min(100, Number(e.target.value) || 0))
+              onPatch?.(item.lineId, { discountPercent: v })
+            }}
+            className="quo-in"
+          />
+        </td>
+      ) : null}
+      <td className="c-value">{grouped(val)}</td>
     </tr>
   )
 }
 
 function InlineNewRow({
+  discEnabled,
   onAdd,
 }: {
+  discEnabled: boolean
   onAdd: (item: Omit<QuoteItem, 'lineId'>) => void
 }) {
   const [desc, setDesc] = useState('')
@@ -519,6 +564,7 @@ function InlineNewRow({
           className="quo-in"
         />
       </td>
+      {discEnabled ? <td className="c-disc" /> : null}
       <td className="c-value" />
     </tr>
   )

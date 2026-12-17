@@ -23,9 +23,11 @@ import { HOME_STATE, INDIAN_STATES, SELLER } from '@naveen/shared/seller'
 import type { Company, Product, Seller } from '@naveen/shared/types'
 import {
   calcQuote,
+  effectiveItemDiscount,
   emptyQuoteMeta,
   newTermRow,
   nextQuoteNo,
+  quoteLineValue,
   TERM_LABELS,
   type QuoteItem,
   type QuoteMeta,
@@ -36,7 +38,7 @@ import {
 } from '@naveen/shared/quote'
 import { documentsToPdfBlob } from '@naveen/shared/billPdf'
 import { downloadBlob, sharePdf } from '@naveen/shared/pdf'
-import { money, todayDotted } from '@naveen/shared/format'
+import { money, plain, todayDotted } from '@naveen/shared/format'
 import SignIn from '@naveen/shared/SignIn'
 import { Button, Card, CardHead, Field, Input, Modal, SearchSelect, Select, TextArea } from '@naveen/shared/ui'
 import { UNITS } from '@naveen/shared/units'
@@ -425,6 +427,7 @@ function Desk({
 
   const [savedId, setSavedId] = useState<string | null>(mode === 'edit' ? (initial?.id ?? null) : null)
   const [confirmRefresh, setConfirmRefresh] = useState(false)
+  const [previewOpen, setPreviewOpen] = useState(false)
   /*
     What was last written, to compare against. Asking "is this different
     from the stored copy" is steadier than counting changes: an effect that
@@ -460,7 +463,7 @@ function Desk({
   const [showSeal, setShowSeal] = useState(true)
   const [addingProduct, setAddingProduct] = useState(false)
   const [addingCompany, setAddingCompany] = useState(false)
-  const { box, scale, height } = useFitToWidth(sheet, sheetWidthMm)
+  const { box, scale } = useFitToWidth(sheet, sheetWidthMm)
 
   /*
     Switching template keeps the buyer and the lines — they are the same
@@ -475,7 +478,9 @@ function Desk({
   }
 
   const buyer = companies.find((c) => c.id === buyerId) ?? null
-  const calc = calcQuote(items, meta.gstRate)
+  const discEnabled = Boolean(meta.discountEnabled)
+  const discOpts = { enabled: discEnabled, percent: meta.discountPercent ?? 0 }
+  const calc = calcQuote(items, meta.gstRate, discOpts)
 
   /*
     Anything typed after a save means the stored copy is behind. Watched
@@ -790,6 +795,9 @@ function Desk({
           <Button variant="outline" size="sm" disabled={busy || saving} onClick={() => void save()}>
             {saving ? 'Saving…' : savedId && !dirty ? 'Saved' : 'Save'}
           </Button>
+          <Button variant="outline" size="sm" disabled={busy || saving} onClick={() => setPreviewOpen(true)}>
+            Preview
+          </Button>
           <Button size="sm" disabled={busy || saving} onClick={() => void saveAndPrint()}>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
               <path
@@ -827,71 +835,491 @@ function Desk({
         ) : null}
       </div>
 
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
-        <div className="space-y-5">
+      <div className="flex items-start gap-6">
+        <div className="min-w-0 flex-1 space-y-5">
+          {/* ------------------------------------------------ buyer + meta */}
           <Card>
             <CardHead title="Quotation details" />
-            <div className="grid gap-3.5 px-4 py-4 sm:px-5 sm:grid-cols-2">
-              <Field label="For company" className="sm:col-span-2">
-                <div className="flex gap-2">
-                  <SearchSelect
-                    value={buyerId}
-                    onChange={setBuyerId}
-                    options={companies
-                      .filter((c) => c.active)
-                      .map((c) => ({
-                        value: c.id,
-                        label: `${c.name} — ${c.state}`,
-                      }))}
-                    placeholder="Select a company…"
-                    searchPlaceholder="Search company…"
-                    emptyText="No matching company"
-                  />
-                  <Button variant="outline" size="md" onClick={() => setAddingCompany(true)}>
-                    + New
-                  </Button>
+            <div className="grid grid-cols-1 gap-5 p-6 lg:grid-cols-2">
+              <div className="space-y-4">
+                <Field label="For company">
+                  <div className="flex gap-2">
+                    <SearchSelect
+                      value={buyerId}
+                      onChange={setBuyerId}
+                      options={companies
+                        .filter((c) => c.active)
+                        .map((c) => ({
+                          value: c.id,
+                          label: `${c.name} — ${c.state}`,
+                        }))}
+                      placeholder="Select a company…"
+                      searchPlaceholder="Search company…"
+                      emptyText="No matching company"
+                    />
+                    <Button variant="outline" size="md" onClick={() => setAddingCompany(true)}>
+                      + New
+                    </Button>
+                  </div>
+                </Field>
+
+                {buyer ? (
+                  <div className="rounded-xl2 border border-line bg-bone px-4 py-3 text-[12.5px] leading-relaxed text-ink-2">
+                    <div className="font-bold text-ink">{buyer.name}</div>
+                    {buyer.addressLines.map((l, i) => (
+                      <div key={i}>{l}</div>
+                    ))}
+                    {buyer.gstin ? (
+                      <div className="mt-1 font-mono text-[12px]">GST: {buyer.gstin}</div>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {/* Discount option — right above the print checkboxes */}
+                <div className="rounded-xl2 border border-line bg-bone px-4 py-3">
+                  <label className="flex cursor-pointer items-center justify-between gap-3">
+                    <span className="flex items-center gap-2.5 text-[12.5px] font-semibold text-ink">
+                      <input
+                        type="checkbox"
+                        checked={discEnabled}
+                        onChange={(e) => {
+                          const on = e.target.checked
+                          setMeta((m) => ({
+                            ...m,
+                            discountEnabled: on,
+                            discountPercent: on ? m.discountPercent ?? 0 : 0,
+                          }))
+                          if (!on) {
+                            setItems((list) =>
+                              list.map(({ discountPercent: _d, ...rest }) => rest),
+                            )
+                          }
+                        }}
+                        className="h-4 w-4 shrink-0 accent-[#b4713a]"
+                      />
+                      Apply discount
+                    </span>
+                    <span className="text-[11.5px] text-muted">
+                      {discEnabled ? `${meta.discountPercent ?? 0}%` : 'No discount'}
+                    </span>
+                  </label>
+                  {discEnabled ? (
+                    <div className="mt-2.5 flex items-center gap-2 border-t border-line pt-2.5">
+                      <span className="text-[12px] font-semibold text-ink-2">Discount %</span>
+                      <div className="w-28">
+                        <Input
+                          type="text"
+                          inputMode="decimal"
+                          value={meta.discountPercent ? String(meta.discountPercent) : ''}
+                          placeholder="e.g. 10"
+                          onChange={(e) => {
+                            const v = Math.max(0, Math.min(100, Number(e.target.value) || 0))
+                            setMeta((m) => ({ ...m, discountPercent: v }))
+                            setItems((list) =>
+                              list.map(({ discountPercent: _d, ...rest }) => rest),
+                            )
+                          }}
+                          className="h-9 py-1.5 text-right"
+                        />
+                      </div>
+                      {calc.discountTotal > 0 ? (
+                        <span className="ml-auto text-[12px] font-semibold text-sage">
+                          −{money(calc.discountTotal)}
+                        </span>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
-              </Field>
 
-              <Field label="Dated">
-                <Input
-                  value={meta.dated}
-                  onChange={(e) => setMeta({ ...meta, dated: e.target.value })}
-                />
-              </Field>
+                {seller.seal || seller.signature ? (
+                  <div className="flex flex-wrap gap-2.5">
+                    {seller.seal ? (
+                      <label className="flex flex-1 cursor-pointer items-center gap-2.5 rounded-xl2 border border-line bg-bone px-3.5 py-2.5 text-[12.5px] font-semibold text-ink">
+                        <input
+                          type="checkbox"
+                          checked={showSeal}
+                          onChange={(e) => setShowSeal(e.target.checked)}
+                          className="h-4 w-4 shrink-0 accent-[#b4713a]"
+                        />
+                        Print the seal
+                      </label>
+                    ) : null}
+                    {seller.signature ? (
+                      <label className="flex flex-1 cursor-pointer items-center gap-2.5 rounded-xl2 border border-line bg-bone px-3.5 py-2.5 text-[12.5px] font-semibold text-ink">
+                        <input
+                          type="checkbox"
+                          checked={showSignature}
+                          onChange={(e) => setShowSignature(e.target.checked)}
+                          className="h-4 w-4 shrink-0 accent-[#b4713a]"
+                        />
+                        Print the signature
+                      </label>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
 
-              {template === 'spares' ? (
-                <>
-                  <Field label="SI No">
-                    <Input
-                      value={meta.slNo}
-                      onChange={(e) => setMeta({ ...meta, slNo: e.target.value })}
-                    />
-                  </Field>
-                  <Field label="Ref">
-                    <Input
-                      value={meta.ref}
-                      onChange={(e) => setMeta({ ...meta, ref: e.target.value })}
-                    />
-                  </Field>
-                  <Field label="Ref date">
-                    <Input
-                      value={meta.refDate}
-                      onChange={(e) => setMeta({ ...meta, refDate: e.target.value })}
-                    />
-                  </Field>
-                </>
-              ) : (
-                <Field label="Subject" className="sm:col-span-2">
+              <div className="grid grid-cols-2 content-start gap-x-4 gap-y-3.5">
+                <Field label="Dated">
                   <Input
-                    value={meta.subject}
-                    onChange={(e) => setMeta({ ...meta, subject: e.target.value })}
+                    value={meta.dated}
+                    onChange={(e) => setMeta({ ...meta, dated: e.target.value })}
                   />
                 </Field>
-              )}
+
+                <Field label="GST %">
+                  <Input
+                    value={String(meta.gstRate)}
+                    onChange={(e) =>
+                      setMeta({ ...meta, gstRate: Math.max(0, Number(e.target.value) || 0) })
+                    }
+                  />
+                </Field>
+
+                {template === 'spares' ? (
+                  <>
+                    <Field label="SI No">
+                      <Input
+                        value={meta.slNo}
+                        onChange={(e) => setMeta({ ...meta, slNo: e.target.value })}
+                      />
+                    </Field>
+                    <Field label="Ref">
+                      <Input
+                        value={meta.ref}
+                        onChange={(e) => setMeta({ ...meta, ref: e.target.value })}
+                      />
+                    </Field>
+                    <Field label="Ref date" className="col-span-2">
+                      <Input
+                        value={meta.refDate}
+                        onChange={(e) => setMeta({ ...meta, refDate: e.target.value })}
+                      />
+                    </Field>
+                  </>
+                ) : (
+                  <Field label="Subject" className="col-span-2">
+                    <Input
+                      value={meta.subject}
+                      onChange={(e) => setMeta({ ...meta, subject: e.target.value })}
+                    />
+                  </Field>
+                )}
+              </div>
             </div>
           </Card>
 
+          {/* ---------------------------------------------- product catalogue */}
+          <Card>
+            <CardHead
+              title="Catalogue"
+              subtitle={`${shown.length} item${shown.length === 1 ? '' : 's'} — tap to add to the quotation`}
+              right={
+                <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+                  <div className="min-w-0 flex-1 sm:w-52 sm:flex-none">
+                    <Input
+                      value={q}
+                      onChange={(e) => setQ(e.target.value)}
+                      placeholder="Search name or HSN…"
+                      className="h-10 py-2"
+                    />
+                  </div>
+                  <Button variant="ghost" size="sm" className="h-10 shrink-0" onClick={addBlankLine}>
+                    + Blank line
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-10 shrink-0"
+                    onClick={() => setAddingProduct(true)}
+                  >
+                    + New product
+                  </Button>
+                </div>
+              }
+            />
+            <div className="scroll-thin max-h-[52vh] overflow-y-auto p-3 sm:max-h-[290px] sm:p-4">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+                {shown.map((p) => {
+                  const added = onQuote.get(p.id) ?? 0
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => addProduct(p)}
+                      className={`group rounded-xl2 border px-3.5 py-3 text-left transition-all duration-200 ease-out hover:-translate-y-0.5 hover:scale-[1.02] hover:border-copper hover:shadow-[0_14px_28px_-18px_rgba(180,113,58,0.9)] active:scale-[0.99] ${
+                        added > 0 ? 'border-copper/70 bg-copper/[0.06]' : 'border-line bg-card'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="line-clamp-2 text-[13px] font-bold leading-snug text-ink">
+                          {p.name}
+                        </span>
+                        <span className="flex shrink-0 items-center gap-1.5">
+                          {added > 0 ? (
+                            <span className="rounded-full bg-copper px-2 py-0.5 text-[10.5px] font-bold text-bone">
+                              Added {added}
+                            </span>
+                          ) : null}
+                          {p.hsn ? (
+                            <span className="rounded-full bg-bone-2 px-2 py-0.5 font-mono text-[10.5px] text-ink-2">
+                              {p.hsn}
+                            </span>
+                          ) : null}
+                        </span>
+                      </div>
+                      <div className="mt-2 flex items-center justify-between">
+                        <span className="text-[13px] font-bold text-copper">{money(p.rate)}</span>
+                        <span className="text-[11px] text-muted">
+                          {p.kind === 'service' ? 'Service' : `per ${p.per}`} · {p.gstRate}%
+                        </span>
+                      </div>
+                    </button>
+                  )
+                })}
+                {shown.length === 0 ? (
+                  <p className="col-span-full py-8 text-center text-[13px] text-muted">
+                    No matching products in the catalogue.
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          </Card>
+
+          {/* ---------------------------------------------- items on quotation */}
+          <Card>
+            <CardHead
+              title="Items on this quotation"
+              subtitle={
+                template === 'spares'
+                  ? `${items.length} line${items.length === 1 ? '' : 's'} · Total ${money(calc.total)}`
+                  : `${items.length} line${items.length === 1 ? '' : 's'} · Sub-total ${money(calc.subTotal)} + GST`
+              }
+              right={
+                <div className="flex items-center gap-2">
+                  <Button variant="ghost" size="sm" onClick={addBlankLine}>
+                    + Blank line
+                  </Button>
+                  {items.length > 0 ? (
+                    <Button variant="outline" size="sm" onClick={() => setPreviewOpen(true)}>
+                      Open preview
+                    </Button>
+                  ) : null}
+                </div>
+              }
+            />
+            {items.length === 0 ? (
+              <p className="px-6 py-12 text-center text-[13.5px] text-muted">
+                No items yet — tap something from the catalogue above or click + Blank line.
+              </p>
+            ) : (
+              <>
+                {/* mobile cards */}
+                <div className="divide-y divide-line/70 lg:hidden">
+                  {items.map((i, idx) => {
+                    const pct = effectiveItemDiscount(i, discOpts)
+                    const val = quoteLineValue(i, discOpts)
+                    const cell =
+                      'w-full rounded-lg border border-line bg-card px-2 py-1.5 text-[13px] tabular-nums text-ink outline-none transition-colors focus:border-copper'
+                    return (
+                      <div key={i.lineId} className="px-4 py-3.5">
+                        <div className="flex items-start gap-2">
+                          <span className="mt-2.5 w-4 shrink-0 text-[12px] font-bold text-muted">
+                            {idx + 1}
+                          </span>
+                          <input
+                            value={i.description}
+                            placeholder="Product / description"
+                            onChange={(e) => patch(i.lineId, { description: e.target.value })}
+                            className="min-w-0 flex-1 rounded-lg bg-transparent px-1 py-1.5 text-[13.5px] font-bold leading-snug text-ink outline-none transition-colors focus:bg-bone-2"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => remove(i.lineId)}
+                            aria-label="Remove line"
+                            className="mt-1 grid h-8 w-8 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-clay/12 hover:text-clay"
+                          >
+                            ×
+                          </button>
+                        </div>
+                        <div className="mt-2 grid grid-cols-2 gap-2 pl-6 sm:grid-cols-4">
+                          <label className="block">
+                            <span className="mb-1 block text-[10px] font-bold uppercase tracking-[0.08em] text-muted">
+                              HSN / SAC
+                            </span>
+                            <input
+                              value={i.hsn}
+                              placeholder="8414"
+                              onChange={(e) => patch(i.lineId, { hsn: e.target.value })}
+                              className={`${cell} font-mono text-[12px]`}
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="mb-1 block text-[10px] font-bold uppercase tracking-[0.08em] text-muted">
+                              Unit
+                            </span>
+                            <input
+                              value={i.unit}
+                              placeholder="1 No"
+                              onChange={(e) => patch(i.lineId, { unit: e.target.value })}
+                              className={cell}
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="mb-1 block text-[10px] font-bold uppercase tracking-[0.08em] text-muted">
+                              Qty
+                            </span>
+                            <input
+                              value={String(i.qty)}
+                              onChange={(e) => patch(i.lineId, { qty: Number(e.target.value) || 0 })}
+                              className={cell}
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="mb-1 block text-[10px] font-bold uppercase tracking-[0.08em] text-muted">
+                              Rate
+                            </span>
+                            <input
+                              value={String(i.rate)}
+                              onChange={(e) => patch(i.lineId, { rate: Number(e.target.value) || 0 })}
+                              className={cell}
+                            />
+                          </label>
+                          {discEnabled ? (
+                            <label className="block">
+                              <span className="mb-1 block text-[10px] font-bold uppercase tracking-[0.08em] text-muted">
+                                Disc %
+                              </span>
+                              <input
+                                value={pct ? String(pct) : ''}
+                                placeholder="0"
+                                onChange={(e) =>
+                                  patch(i.lineId, {
+                                    discountPercent: Math.max(
+                                      0,
+                                      Math.min(100, Number(e.target.value) || 0),
+                                    ),
+                                  })
+                                }
+                                className={cell}
+                              />
+                            </label>
+                          ) : null}
+                        </div>
+                        <div className="mt-2 flex justify-end pl-6 text-[13px] font-bold tabular-nums text-ink">
+                          {plain(val)}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+
+                {/* desktop vertical lines table */}
+                <div className="hidden overflow-x-auto lg:block">
+                  <table className="w-full text-[13px]">
+                    <thead>
+                      <tr className="border-b border-line bg-bone/60 text-left text-[10.5px] font-bold uppercase tracking-[0.08em] text-muted">
+                        <th className="w-10 px-3 py-2.5 text-center">#</th>
+                        <th className="px-3 py-2.5">Particulars</th>
+                        <th className="w-24 px-2 py-2.5">HSN</th>
+                        <th className="w-24 px-2 py-2.5">Unit</th>
+                        <th className="w-20 px-2 py-2.5 text-right">Qty</th>
+                        <th className="w-28 px-2 py-2.5 text-right">Rate</th>
+                        {discEnabled ? <th className="w-20 px-2 py-2.5 text-right">Disc %</th> : null}
+                        <th className="w-28 px-3 py-2.5 text-right">Amount</th>
+                        <th className="w-10 px-2 py-2.5" />
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line/60">
+                      {items.map((i, idx) => {
+                        const pct = effectiveItemDiscount(i, discOpts)
+                        const val = quoteLineValue(i, discOpts)
+                        const cell =
+                          'w-full rounded-lg border border-transparent bg-transparent px-2 py-1 text-[13px] tabular-nums text-ink outline-none transition-colors hover:border-line focus:border-copper focus:bg-card'
+                        return (
+                          <tr key={i.lineId} className="hover:bg-bone/40">
+                            <td className="px-3 py-2 text-center text-[12px] font-bold text-muted">
+                              {idx + 1}
+                            </td>
+                            <td className="px-3 py-2">
+                              <input
+                                value={i.description}
+                                placeholder="Product / description"
+                                onChange={(e) => patch(i.lineId, { description: e.target.value })}
+                                className={`${cell} font-semibold`}
+                              />
+                            </td>
+                            <td className="px-2 py-2">
+                              <input
+                                value={i.hsn}
+                                placeholder="8414"
+                                onChange={(e) => patch(i.lineId, { hsn: e.target.value })}
+                                className={`${cell} font-mono text-[12px]`}
+                              />
+                            </td>
+                            <td className="px-2 py-2">
+                              <input
+                                value={i.unit}
+                                placeholder="1 No"
+                                onChange={(e) => patch(i.lineId, { unit: e.target.value })}
+                                className={cell}
+                              />
+                            </td>
+                            <td className="px-2 py-2">
+                              <input
+                                value={String(i.qty)}
+                                onChange={(e) => patch(i.lineId, { qty: Number(e.target.value) || 0 })}
+                                className={`${cell} text-right`}
+                              />
+                            </td>
+                            <td className="px-2 py-2">
+                              <input
+                                value={String(i.rate)}
+                                onChange={(e) => patch(i.lineId, { rate: Number(e.target.value) || 0 })}
+                                className={`${cell} text-right`}
+                              />
+                            </td>
+                            {discEnabled ? (
+                              <td className="px-2 py-2">
+                                <input
+                                  value={pct ? String(pct) : ''}
+                                  placeholder="0"
+                                  onChange={(e) =>
+                                    patch(i.lineId, {
+                                      discountPercent: Math.max(
+                                        0,
+                                        Math.min(100, Number(e.target.value) || 0),
+                                      ),
+                                    })
+                                  }
+                                  className={`${cell} text-right`}
+                                />
+                              </td>
+                            ) : null}
+                            <td className="px-3 py-2 text-right font-bold tabular-nums text-ink">
+                              {plain(val)}
+                            </td>
+                            <td className="px-2 py-2 text-center">
+                              <button
+                                type="button"
+                                onClick={() => remove(i.lineId)}
+                                aria-label="Remove line"
+                                className="grid h-7 w-7 place-items-center rounded-full text-muted transition-colors hover:bg-clay/12 hover:text-clay"
+                              >
+                                ×
+                              </button>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </Card>
+
+          {/* ------------------------------------------------------- terms */}
           <Card>
             <CardHead
               title="Terms"
@@ -903,13 +1331,6 @@ function Desk({
                   No terms on this quotation. TERMS &amp; CONDITIONS will not be printed at all.
                 </p>
               ) : null}
-              {/*
-                Widths are set on the wrappers, not on the inputs. Input
-                carries its own w-full, and which of two Tailwind classes
-                wins depends on their order in the generated stylesheet
-                rather than the order they are written here — so the narrow
-                one quietly came out full width.
-              */}
               {meta.terms.map((t) => (
                 <div key={t.id} className="flex items-center gap-2">
                   <div className="w-[96px] shrink-0">
@@ -929,6 +1350,7 @@ function Desk({
                     />
                   </div>
                   <button
+                    type="button"
                     onClick={() => removeTerm(t.id)}
                     aria-label={`Remove ${t.label}`}
                     className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-clay/12 hover:text-clay"
@@ -965,237 +1387,281 @@ function Desk({
             </div>
           </Card>
 
-          <Card>
+          {/* ----------------------------------------------- totals card */}
+          {items.length > 0 ? (
+            <Card className="overflow-hidden">
+              <div className="space-y-2 px-6 py-4 text-[13.5px]">
+                {calc.discountTotal > 0 ? (
+                  <>
+                    <div className="flex justify-between text-ink-2">
+                      <span>Gross Total</span>
+                      <span className="tabular-nums">{plain(calc.grossTotal)}</span>
+                    </div>
+                    <div className="flex justify-between text-sage font-semibold">
+                      <span>Discount</span>
+                      <span className="tabular-nums">−{plain(calc.discountTotal)}</span>
+                    </div>
+                  </>
+                ) : null}
+                <div className="flex justify-between text-ink-2">
+                  <span>Sub Total</span>
+                  <span className="tabular-nums font-semibold text-ink">{plain(calc.subTotal)}</span>
+                </div>
+                {template === 'spares' ? (
+                  <div className="flex justify-between text-ink-2">
+                    <span>GST ({meta.gstRate}%)</span>
+                    <span className="tabular-nums">{plain(calc.gst)}</span>
+                  </div>
+                ) : null}
+              </div>
+              <div className="flex items-end justify-between bg-espresso px-6 py-5 text-bone">
+                <div>
+                  <div className="text-[10.5px] font-bold uppercase tracking-[0.12em] text-bone/45">
+                    {template === 'spares' ? 'Total quoted' : 'Sub-total (GST extra)'}
+                  </div>
+                  <div className="mt-0.5 text-[11.5px] text-bone/50">
+                    {template === 'spares'
+                      ? `incl. ${plain(calc.gst)} GST`
+                      : `GST ${meta.gstRate}% extra`}
+                  </div>
+                </div>
+                <div className="font-display text-[28px] font-semibold leading-none text-copper-2">
+                  {money(template === 'spares' ? calc.total : calc.subTotal)}
+                </div>
+              </div>
+            </Card>
+          ) : null}
+        </div>
+
+        {/* --------------------------------------------- mini side preview */}
+        <aside className="sticky top-20 hidden w-[404px] shrink-0 xl:block">
+          <Card className="overflow-hidden">
             <CardHead
-              title="Lines"
-              subtitle={
-                template === 'spares'
-                  ? `Sub-total ${money(calc.subTotal)} · Total ${money(calc.total)}`
-                  : `${items.length} line${items.length === 1 ? '' : 's'} · GST quoted as extra`
+              title="Print preview"
+              subtitle="Click to open full-screen & edit"
+              right={
+                <Button size="sm" variant="dark" onClick={() => setPreviewOpen(true)}>
+                  Open
+                </Button>
               }
             />
-            <div className="px-4 py-4 sm:px-5">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="min-w-0 flex-1">
-                  <Input
-                    value={q}
-                    onChange={(e) => setQ(e.target.value)}
-                    placeholder="Search name or HSN…"
-                    className="h-10 py-2"
+            <button
+              type="button"
+              onClick={() => setPreviewOpen(true)}
+              className="block w-full cursor-pointer bg-bone-2/70 p-4 text-left transition-colors hover:bg-bone-2"
+            >
+              <div
+                ref={box}
+                className="h-[520px] overflow-hidden rounded-lg"
+              >
+                <div
+                  ref={sheet}
+                  style={{
+                    transform: `scale(${scale})`,
+                    transformOrigin: 'top left',
+                    width: `${sheetWidthMm}mm`,
+                    minHeight: '174mm',
+                  }}
+                >
+                  <QuotationDocument
+                    meta={meta}
+                    seller={seller}
+                    buyer={buyer}
+                    items={items}
+                    fillTo={template === 'machine' ? 6 : 8}
+                    signature={showSignature ? seller.signature ?? null : null}
+                    seal={showSeal ? seller.seal ?? null : null}
+                    className="quo-screen"
                   />
                 </div>
-                <button
-                  type="button"
-                  onClick={addBlankLine}
-                  className="h-10 shrink-0 rounded-full border border-dashed border-line-2 bg-card px-3.5 text-[12.5px] font-semibold text-muted transition-colors hover:border-copper hover:text-copper"
-                >
-                  + Blank line
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAddingProduct(true)}
-                  className="h-10 shrink-0 rounded-full border border-copper/40 bg-copper/8 px-3.5 text-[12.5px] font-semibold text-copper transition-colors hover:bg-copper hover:text-bone"
-                >
-                  + New product
-                </button>
               </div>
-
-              <div className="scroll-thin mt-3 max-h-[250px] overflow-y-auto pr-1">
-                {shown.length === 0 ? (
-                  <p className="py-4 text-center text-[12.5px] text-muted">
-                    No matching products in the catalogue.
-                  </p>
-                ) : (
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    {shown.map((p) => {
-                      const added = onQuote.get(p.id) ?? 0
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => addProduct(p)}
-                          className={`group rounded-xl2 border px-3 py-2.5 text-left transition-all duration-150 hover:border-copper hover:shadow-[0_10px_22px_-16px_rgba(180,113,58,0.85)] active:scale-[0.99] ${
-                            added > 0 ? 'border-copper/70 bg-copper/[0.06]' : 'border-line bg-card'
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <span className="line-clamp-2 text-[12.5px] font-bold leading-snug text-ink">
-                              {p.name}
-                            </span>
-                            <span className="flex shrink-0 items-center gap-1">
-                              {added > 0 ? (
-                                <span className="rounded-full bg-copper px-2 py-0.5 text-[10px] font-bold text-bone">
-                                  Added {added}
-                                </span>
-                              ) : null}
-                              {p.hsn ? (
-                                <span className="rounded-full bg-bone-2 px-2 py-0.5 font-mono text-[10px] text-ink-2">
-                                  {p.hsn}
-                                </span>
-                              ) : null}
-                            </span>
-                          </div>
-                          <div className="mt-1.5 flex items-center justify-between">
-                            <span className="text-[12.5px] font-bold text-copper">
-                              {money(p.rate)}
-                            </span>
-                            <span className="text-[11px] text-muted">
-                              {p.kind === 'service' ? 'Service' : `per ${p.per}`} · {p.gstRate}%
-                            </span>
-                          </div>
-                        </button>
-                      )
-                    })}
-                  </div>
-                )}
-              </div>
-
-              <div className="mt-4 space-y-2.5">
-                {items.map((i) => (
-                  <div key={i.lineId} className="rounded-xl2 border border-line bg-bone/40 p-2.5">
-                    <label className="block">
-                      <span className="mb-1 block text-[10px] font-bold uppercase tracking-[0.08em] text-muted">
-                        Product / description
-                      </span>
-                      <Input
-                        value={i.description}
-                        placeholder="e.g. Air / Oil Separator"
-                        onChange={(e) => patch(i.lineId, { description: e.target.value })}
-                      />
-                    </label>
-                    <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                      <label className="block">
-                        <span className="mb-1 block text-[10px] font-bold uppercase tracking-[0.08em] text-muted">
-                          HSN / SAC
-                        </span>
-                        <Input
-                          value={i.hsn}
-                          placeholder="e.g. 8414"
-                          onChange={(e) => patch(i.lineId, { hsn: e.target.value })}
-                          aria-label="HSN"
-                        />
-                      </label>
-                      <label className="block">
-                        <span className="mb-1 block text-[10px] font-bold uppercase tracking-[0.08em] text-muted">
-                          Unit
-                        </span>
-                        <Input
-                          value={i.unit}
-                          placeholder="e.g. Nos"
-                          onChange={(e) => patch(i.lineId, { unit: e.target.value })}
-                          aria-label="Unit"
-                        />
-                      </label>
-                      <label className="block">
-                        <span className="mb-1 block text-[10px] font-bold uppercase tracking-[0.08em] text-muted">
-                          Qty
-                        </span>
-                        <Input
-                          value={String(i.qty)}
-                          placeholder="1"
-                          onChange={(e) => patch(i.lineId, { qty: Number(e.target.value) || 0 })}
-                          aria-label="Qty"
-                        />
-                      </label>
-                      <label className="block">
-                        <span className="mb-1 block text-[10px] font-bold uppercase tracking-[0.08em] text-muted">
-                          Unit price
-                        </span>
-                        <Input
-                          value={String(i.rate)}
-                          placeholder="0"
-                          onChange={(e) => patch(i.lineId, { rate: Number(e.target.value) || 0 })}
-                          aria-label="Rate"
-                        />
-                      </label>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => remove(i.lineId)}
-                      className="mt-1.5 text-[12px] font-semibold text-muted hover:text-clay"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
+            </button>
           </Card>
-        </div>
-
-        {/* the sheet itself, at half size so a whole page fits on screen */}
-        <div className="min-w-0">
-
-          {/*
-            Beside the sheet for the same reason the term buttons are: what
-            it changes is visible in the preview as you press it.
-          */}
-          {seller.seal ? (
-            <label className="mb-3 flex cursor-pointer items-start gap-3 rounded-xl2 border border-line bg-card px-4 py-3">
-              <input
-                type="checkbox"
-                checked={showSeal}
-                onChange={(e) => setShowSeal(e.target.checked)}
-                className="mt-0.5 h-4 w-4 shrink-0 accent-[#b4713a]"
-              />
-              <span className="text-[12.5px] leading-snug text-ink-2">
-                <b className="font-semibold text-ink">Print the seal</b>
-                <br />
-                Turn it off to leave the space blank and stamp the sheet by hand.
-              </span>
-            </label>
-          ) : null}
-
-          {seller.signature ? (
-            <label className="mb-3 flex cursor-pointer items-start gap-3 rounded-xl2 border border-line bg-card px-4 py-3">
-              <input
-                type="checkbox"
-                checked={showSignature}
-                onChange={(e) => setShowSignature(e.target.checked)}
-                className="mt-0.5 h-4 w-4 shrink-0 accent-[#b4713a]"
-              />
-              <span className="text-[12.5px] leading-snug text-ink-2">
-                <b className="font-semibold text-ink">Print the signature</b>
-                <br />
-                Turn it off to leave the space blank and sign the sheet by hand.
-              </span>
-            </label>
-          ) : null}
-
-          <div
-            ref={box}
-            className="overflow-hidden rounded-xl2 border border-line bg-bone-2 p-4"
-            style={{ height: height ? `${height}px` : `calc(174mm * ${scale} + 2rem)` }}
-          >
-            <div
-              ref={sheet}
-              style={{
-                transform: `scale(${scale})`,
-                transformOrigin: 'top left',
-                width: `${sheetWidthMm}mm`,
-                // one page unless the quotation needs more than one
-                minHeight: '174mm',
-              }}
-            >
-              <QuotationDocument
-                meta={meta}
-                seller={seller}
-                buyer={buyer}
-                items={items}
-                fillTo={template === 'machine' ? 6 : 8}
-                signature={showSignature ? seller.signature ?? null : null}
-                seal={showSeal ? seller.seal ?? null : null}
-                editable
-                onPatchItem={patch}
-                onAddInlineItem={(item) =>
-                  setItems((list) => [...list, { ...item, lineId: newId('q') }])
-                }
-                className="quo-screen"
-              />
-            </div>
-          </div>
-        </div>
+        </aside>
       </div>
+
+      {/* full-screen preview overlay (like Billing's Settle the price) */}
+      {previewOpen ? (
+        createPortal(
+          <div className="anim-fade fixed inset-0 z-50 flex flex-col bg-bone">
+            <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line bg-card px-4 py-3 sm:px-6 sm:py-3.5">
+              <button
+                type="button"
+                onClick={() => setPreviewOpen(false)}
+                className="inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-[13px] font-bold text-ink-2 transition-colors hover:bg-bone-2 hover:text-ink"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+                  <path
+                    d="M15 5l-7 7 7 7"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                Back to quotation
+              </button>
+              <div className="min-w-0 flex-1">
+                <h2 className="font-display text-[19px] font-semibold leading-tight text-ink">
+                  Preview quotation
+                </h2>
+                <p className="hidden truncate text-[12.5px] text-muted sm:block">
+                  You can also click any line directly on the sheet to edit or add a row.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <Button variant="ghost" size="sm" disabled={busy || saving} onClick={savePdf}>
+                  {busy ? 'Building…' : 'Save PDF'}
+                </Button>
+                <Button variant="ghost" size="sm" disabled={busy || saving} onClick={shareOnWhatsapp}>
+                  WhatsApp
+                </Button>
+                <Button variant="outline" size="sm" disabled={busy || saving} onClick={() => void save()}>
+                  {saving ? 'Saving…' : savedId && !dirty ? 'Saved' : 'Save'}
+                </Button>
+                <Button size="sm" disabled={busy || saving} onClick={() => void saveAndPrint()}>
+                  Save &amp; Print
+                </Button>
+              </div>
+            </header>
+
+            <div className="scroll-thin flex min-h-0 flex-1 flex-col overflow-y-auto xl:flex-row xl:overflow-hidden">
+              <div className="scroll-thin bg-bone-2/60 px-3 py-4 sm:px-6 sm:py-8 xl:min-h-0 xl:flex-1 xl:overflow-y-auto">
+                <div className="mx-auto" style={{ width: `${sheetWidthMm}mm` }}>
+                  <QuotationDocument
+                    meta={meta}
+                    seller={seller}
+                    buyer={buyer}
+                    items={items}
+                    fillTo={template === 'machine' ? 6 : 8}
+                    signature={showSignature ? seller.signature ?? null : null}
+                    seal={showSeal ? seller.seal ?? null : null}
+                    editable
+                    onPatchItem={patch}
+                    onAddInlineItem={(item) =>
+                      setItems((list) => [...list, { ...item, lineId: newId('q') }])
+                    }
+                    className="quo-screen anim-rise"
+                  />
+                </div>
+              </div>
+
+              <aside className="scroll-thin w-full shrink-0 border-t border-line bg-card px-5 py-6 xl:w-[340px] xl:min-h-0 xl:overflow-y-auto xl:border-l xl:border-t-0">
+                <div className="space-y-2 text-[13.5px]">
+                  {calc.discountTotal > 0 ? (
+                    <>
+                      <div className="flex justify-between text-ink-2">
+                        <span>Gross Total</span>
+                        <span className="tabular-nums">{plain(calc.grossTotal)}</span>
+                      </div>
+                      <div className="flex justify-between font-semibold text-sage">
+                        <span>Discount</span>
+                        <span className="tabular-nums">−{plain(calc.discountTotal)}</span>
+                      </div>
+                    </>
+                  ) : null}
+                  <div className="flex justify-between text-ink-2">
+                    <span>Sub Total</span>
+                    <span className="tabular-nums">{plain(calc.subTotal)}</span>
+                  </div>
+                  {template === 'spares' ? (
+                    <div className="flex justify-between text-ink-2">
+                      <span>GST ({meta.gstRate}%)</span>
+                      <span className="tabular-nums">{plain(calc.gst)}</span>
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="mt-5 rounded-[18px] bg-espresso px-5 py-5 text-bone">
+                  <div className="text-[10.5px] font-bold uppercase tracking-[0.12em] text-bone/45">
+                    {template === 'spares' ? 'Total quoted' : 'Sub-total (GST extra)'}
+                  </div>
+                  <div className="mt-1 font-display text-[30px] font-semibold leading-none text-copper-2">
+                    {money(template === 'spares' ? calc.total : calc.subTotal)}
+                  </div>
+                </div>
+
+                <div className="mt-5 rounded-xl2 border border-line bg-bone px-4 py-3">
+                  <label className="flex cursor-pointer items-center justify-between gap-2 text-[12.5px] font-semibold text-ink">
+                    <span className="flex items-center gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={discEnabled}
+                        onChange={(e) => {
+                          const on = e.target.checked
+                          setMeta((m) => ({
+                            ...m,
+                            discountEnabled: on,
+                            discountPercent: on ? m.discountPercent ?? 0 : 0,
+                          }))
+                          if (!on) {
+                            setItems((list) =>
+                              list.map(({ discountPercent: _d, ...rest }) => rest),
+                            )
+                          }
+                        }}
+                        className="h-4 w-4 shrink-0 accent-[#b4713a]"
+                      />
+                      Apply discount
+                    </span>
+                    <span className="text-[11.5px] text-muted">
+                      {discEnabled ? `${meta.discountPercent ?? 0}%` : 'No discount'}
+                    </span>
+                  </label>
+                  {discEnabled ? (
+                    <div className="mt-2.5 flex items-center gap-2 border-t border-line pt-2.5">
+                      <span className="text-[12px] text-ink-2">Discount %</span>
+                      <Input
+                        type="text"
+                        inputMode="decimal"
+                        value={meta.discountPercent ? String(meta.discountPercent) : ''}
+                        placeholder="0"
+                        onChange={(e) => {
+                          const v = Math.max(0, Math.min(100, Number(e.target.value) || 0))
+                          setMeta((m) => ({ ...m, discountPercent: v }))
+                          setItems((list) =>
+                            list.map(({ discountPercent: _d, ...rest }) => rest),
+                          )
+                        }}
+                        className="h-9 py-1.5 text-right"
+                      />
+                    </div>
+                  ) : null}
+                </div>
+
+                {seller.seal ? (
+                  <label className="mt-3 flex cursor-pointer items-start gap-3 rounded-xl2 border border-line bg-bone px-4 py-3">
+                    <input
+                      type="checkbox"
+                      checked={showSeal}
+                      onChange={(e) => setShowSeal(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-[#b4713a]"
+                    />
+                    <span className="text-[12.5px] leading-snug text-ink-2">
+                      <b className="font-semibold text-ink">Print the seal</b>
+                    </span>
+                  </label>
+                ) : null}
+
+                {seller.signature ? (
+                  <label className="mt-3 flex cursor-pointer items-start gap-3 rounded-xl2 border border-line bg-bone px-4 py-3">
+                    <input
+                      type="checkbox"
+                      checked={showSignature}
+                      onChange={(e) => setShowSignature(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-[#b4713a]"
+                    />
+                    <span className="text-[12.5px] leading-snug text-ink-2">
+                      <b className="font-semibold text-ink">Print the signature</b>
+                    </span>
+                  </label>
+                ) : null}
+              </aside>
+            </div>
+          </div>,
+          document.body,
+        )
+      ) : null}
 
       {/*
         The pages being printed, at their real size and out of sight.

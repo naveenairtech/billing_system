@@ -30,6 +30,8 @@ export interface QuoteItem {
   unit: string
   rate: number
   kind: ItemKind
+  /** optional per-line discount % when quote-level discount is enabled */
+  discountPercent?: number
 }
 
 /**
@@ -79,6 +81,10 @@ export interface QuoteMeta {
   subject: string
   /** printed as "GST 18%" or "GST 18% Extra" depending on the template */
   gstRate: number
+  /** whether the quotation applies a discount % column and deduction */
+  discountEnabled?: boolean
+  /** default discount % applied across lines when discountEnabled is true */
+  discountPercent?: number
   terms: QuoteTermRow[]
   signatory: string
   signatoryTitle: string
@@ -95,20 +101,49 @@ export interface Quotation {
   total: number
 }
 
-export const quoteLineValue = (item: QuoteItem): number => round2(item.qty * item.rate)
+export const effectiveItemDiscount = (
+  item: QuoteItem,
+  discount?: { enabled?: boolean; percent?: number },
+): number => {
+  if (!discount?.enabled) return 0
+  const raw = item.discountPercent ?? discount.percent ?? 0
+  return Math.max(0, Math.min(100, Number(raw) || 0))
+}
+
+export const quoteLineValue = (
+  item: QuoteItem,
+  discount?: { enabled?: boolean; percent?: number },
+): number => {
+  const gross = round2(item.qty * item.rate)
+  const pct = effectiveItemDiscount(item, discount)
+  if (!pct) return gross
+  return round2(gross - round2((gross * pct) / 100))
+}
 
 export interface QuoteCalc {
-  lines: { item: QuoteItem; value: number }[]
+  lines: { item: QuoteItem; gross: number; discount: number; value: number }[]
+  grossTotal: number
+  discountTotal: number
   subTotal: number
   gst: number
   total: number
 }
 
-export const calcQuote = (items: QuoteItem[], gstRate: number): QuoteCalc => {
-  const lines = items.map((item) => ({ item, value: quoteLineValue(item) }))
+export const calcQuote = (
+  items: QuoteItem[],
+  gstRate: number,
+  discount?: { enabled?: boolean; percent?: number },
+): QuoteCalc => {
+  const lines = items.map((item) => {
+    const gross = round2(item.qty * item.rate)
+    const value = quoteLineValue(item, discount)
+    return { item, gross, discount: round2(gross - value), value }
+  })
+  const grossTotal = round2(lines.reduce((s, l) => s + l.gross, 0))
   const subTotal = round2(lines.reduce((s, l) => s + l.value, 0))
+  const discountTotal = round2(grossTotal - subTotal)
   const gst = round2((subTotal * gstRate) / 100)
-  return { lines, subTotal, gst, total: round2(subTotal + gst) }
+  return { lines, grossTotal, discountTotal, subTotal, gst, total: round2(subTotal + gst) }
 }
 
 let termSeq = 0
