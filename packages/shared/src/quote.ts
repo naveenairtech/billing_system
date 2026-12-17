@@ -85,6 +85,8 @@ export interface QuoteMeta {
   discountEnabled?: boolean
   /** default discount % applied across lines when discountEnabled is true */
   discountPercent?: number
+  /** optional instructions/notes typed below the items list */
+  note?: string
   terms: QuoteTermRow[]
   signatory: string
   signatoryTitle: string

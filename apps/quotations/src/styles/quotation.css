@@ -612,6 +612,23 @@ tr.q-band td {
   background: #f7e6d2;
 }
 
+.q-desc-note {
+  padding: 2mm 0 1mm;
+}
+
+.q-desc-note-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+.quo-note {
+  display: block;
+  resize: vertical;
+  min-height: 8mm;
+  line-height: 1.35;
+}
+
 /* ---------------------------------------------------------------- print -- */
 
 @media print {

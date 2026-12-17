@@ -1541,6 +1541,7 @@ function Desk({
                     onAddInlineItem={(item) =>
                       setItems((list) => [...list, { ...item, lineId: newId('q') }])
                     }
+                    onChangeNote={(n) => setMeta((m) => ({ ...m, note: n }))}
                     className="quo-screen anim-rise"
                   />
                 </div>

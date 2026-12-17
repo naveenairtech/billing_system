@@ -29,6 +29,7 @@ interface Props {
   editable?: boolean
   onPatchItem?: (lineId: string, patch: Partial<QuoteItem>) => void
   onAddInlineItem?: (item: Omit<QuoteItem, 'lineId'>) => void
+  onChangeNote?: (note: string) => void
   /** blank rows, so a short quotation still fills the sheet like the sample */
   fillTo?: number
 
@@ -84,6 +85,7 @@ export default function QuotationDocument({
   editable = false,
   onPatchItem,
   onAddInlineItem,
+  onChangeNote,
   fillTo = 0,
   allItems,
   startNo = 0,
@@ -102,6 +104,23 @@ export default function QuotationDocument({
     pushes the totals down a sheet that is mostly empty space.
   */
   const blanks = foot && !pageOf ? Math.max(0, fillTo - items.length) : 0
+  const fillCount = editable && foot && onAddInlineItem ? Math.max(0, blanks - 1) : blanks
+  const noteBlock =
+    foot && (editable || meta.note?.trim()) ? (
+      <div className="q-desc-note">
+        {editable ? (
+          <textarea
+            rows={2}
+            value={meta.note ?? ''}
+            onChange={(e) => onChangeNote?.(e.target.value)}
+            placeholder="Type any instructions or notes…"
+            className="quo-in quo-note"
+          />
+        ) : (
+          <div className="q-desc-note-text">{meta.note}</div>
+        )}
+      </div>
+    ) : null
 
   return (
     <div
@@ -219,20 +238,29 @@ export default function QuotationDocument({
                 {editable && foot && onAddInlineItem ? (
                   <InlineNewRow discEnabled={discEnabled} onAdd={onAddInlineItem} />
                 ) : null}
-                {Array.from(
-                  { length: editable && foot && onAddInlineItem ? Math.max(0, blanks - 1) : blanks },
-                  (_, i) => (
+                {fillCount > 0 ? (
+                  Array.from({ length: fillCount }, (_, i) => (
                     <tr className="q-fill" key={`b${i}`}>
                       <td className="c-sl">&nbsp;</td>
-                      <td className="c-desc" />
+                      <td className="c-desc">{i === 0 ? noteBlock : null}</td>
                       <td className="c-hsn" />
                       <td className="c-unit" />
                       <td className="c-rate" />
                       {discEnabled ? <td className="c-disc" /> : null}
                       <td className="c-value" />
                     </tr>
-                  ),
-                )}
+                  ))
+                ) : noteBlock ? (
+                  <tr className="q-fill">
+                    <td className="c-sl">&nbsp;</td>
+                    <td className="c-desc">{noteBlock}</td>
+                    <td className="c-hsn" />
+                    <td className="c-unit" />
+                    <td className="c-rate" />
+                    {discEnabled ? <td className="c-disc" /> : null}
+                    <td className="c-value" />
+                  </tr>
+                ) : null}
                 {foot ? (
                   <tr className="q-band">
                     <td className="c-sl">&nbsp;</td>
@@ -274,20 +302,29 @@ export default function QuotationDocument({
                 {editable && foot && onAddInlineItem ? (
                   <InlineNewRow discEnabled={discEnabled} onAdd={onAddInlineItem} />
                 ) : null}
-                {Array.from(
-                  { length: editable && foot && onAddInlineItem ? Math.max(0, blanks - 1) : blanks },
-                  (_, i) => (
+                {fillCount > 0 ? (
+                  Array.from({ length: fillCount }, (_, i) => (
                     <tr className="q-fill" key={`b${i}`}>
                       <td className="c-sl">&nbsp;</td>
-                      <td className="c-desc" />
+                      <td className="c-desc">{i === 0 ? noteBlock : null}</td>
                       <td className="c-hsn" />
                       <td className="c-unit" />
                       <td className="c-rate" />
                       {discEnabled ? <td className="c-disc" /> : null}
                       <td className="c-value" />
                     </tr>
-                  ),
-                )}
+                  ))
+                ) : noteBlock ? (
+                  <tr className="q-fill">
+                    <td className="c-sl">&nbsp;</td>
+                    <td className="c-desc">{noteBlock}</td>
+                    <td className="c-hsn" />
+                    <td className="c-unit" />
+                    <td className="c-rate" />
+                    {discEnabled ? <td className="c-disc" /> : null}
+                    <td className="c-value" />
+                  </tr>
+                ) : null}
                 {foot ? (
                   <>
                     <tr className="q-sub">
