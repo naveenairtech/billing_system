@@ -43,6 +43,7 @@ import SignIn from '@naveen/shared/SignIn'
 import { Button, Card, CardHead, Field, Input, Modal, SearchSelect, Select, TextArea } from '@naveen/shared/ui'
 import { UNITS } from '@naveen/shared/units'
 import QuotationDocument from './components/QuotationDocument'
+import LineForm from './components/LineForm'
 import MaintenancePage from './MaintenancePage'
 import SavedPage from './SavedPage'
 import UseAgainPage from './UseAgainPage'
@@ -463,6 +464,7 @@ function Desk({
   const [showSeal, setShowSeal] = useState(true)
   const [addingProduct, setAddingProduct] = useState(false)
   const [addingCompany, setAddingCompany] = useState(false)
+  const [picking, setPicking] = useState<Product | null>(null)
   const { box, scale } = useFitToWidth(sheet, sheetWidthMm)
 
   /*
@@ -538,20 +540,33 @@ function Desk({
     return () => window.clearTimeout(timer)
   }, [shape, buyer, items.length, dirty, saving, busy])
 
-  const addProduct = (p: Product) =>
-    setItems((list) => [
-      ...list,
-      {
-        lineId: newId('q'),
-        productId: p.id,
-        description: p.name,
-        hsn: p.hsn,
-        qty: 1,
-        unit: p.unit ? `1 ${p.unit}` : '1 No',
-        rate: p.rate,
-        kind: p.kind,
-      },
-    ])
+  const addProduct = (p: Product, values?: { qty: number; unit: string; rate: number }) => {
+    const qty = values?.qty ?? 1
+    const unitName = values?.unit ?? (p.unit || 'No')
+    const rate = values?.rate ?? p.rate
+    const unitText = p.kind === 'service' ? '' : `${qty} ${unitName}`
+    setItems((list) => {
+      const existing = list.find((i) => i.productId === p.id)
+      if (existing && values) {
+        return list.map((i) =>
+          i.lineId === existing.lineId ? { ...i, qty, unit: unitText, rate } : i,
+        )
+      }
+      return [
+        ...list,
+        {
+          lineId: newId('q'),
+          productId: p.id,
+          description: p.name,
+          hsn: p.hsn,
+          qty,
+          unit: unitText,
+          rate,
+          kind: p.kind,
+        },
+      ]
+    })
+  }
 
   /*
     Most of a quotation is typed, not picked. The catalogue is there for the
@@ -1046,7 +1061,7 @@ function Desk({
                     <button
                       key={p.id}
                       type="button"
-                      onClick={() => addProduct(p)}
+                      onClick={() => setPicking(p)}
                       className={`group rounded-xl2 border px-3.5 py-3 text-left transition-all duration-200 ease-out hover:-translate-y-0.5 hover:scale-[1.02] hover:border-copper hover:shadow-[0_14px_28px_-18px_rgba(180,113,58,0.9)] active:scale-[0.99] ${
                         added > 0 ? 'border-copper/70 bg-copper/[0.06]' : 'border-line bg-card'
                       }`}
@@ -1734,6 +1749,18 @@ function Desk({
             </Button>
           </div>
         </Modal>
+      ) : null}
+
+      {picking ? (
+        <LineForm
+          product={picking}
+          existing={items.find((i) => i.productId === picking.id) ?? null}
+          onAdd={(values) => {
+            addProduct(picking, values)
+            setPicking(null)
+          }}
+          onClose={() => setPicking(null)}
+        />
       ) : null}
 
       {addingProduct ? (
